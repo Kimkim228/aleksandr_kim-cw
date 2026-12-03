@@ -41,3 +41,21 @@ CREATE INDEX tickets_category_id_idx ON tickets (category_id);
 CREATE INDEX tickets_author_id_idx   ON tickets (author_id);
 CREATE INDEX comments_ticket_id_idx  ON comments (ticket_id);
 CREATE INDEX comments_author_id_idx  ON comments (author_id);
+
+-- третье задание: сводка, пересчитанная фоновым обработчиком очереди
+CREATE TABLE summary_snapshot (
+    id              smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    data            jsonb NOT NULL,
+    computed_at     timestamptz NOT NULL,
+    events_applied  bigint NOT NULL DEFAULT 0
+);
+
+-- журнал событий, учтённых в сводке: повтор события с тем же event_id не записывается
+CREATE TABLE summary_events (
+    event_id      uuid PRIMARY KEY,
+    kind          text NOT NULL,
+    ticket_id     integer NOT NULL,
+    published_at  timestamptz NOT NULL,
+    applied_at    timestamptz
+);
+CREATE INDEX summary_events_ticket_id_idx ON summary_events (ticket_id);

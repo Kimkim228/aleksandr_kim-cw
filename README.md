@@ -15,12 +15,13 @@
     python3 -m venv .venv && . .venv/bin/activate
     pip install -r requirements.txt
     set -a && . ./.env && set +a
-    docker compose up -d db
+    docker compose up -d db broker
     psql_url_small=${DATABASE_URL%/*}/aleksandr_kim_small
     python scripts/seed.py small "$psql_url_small"
     docker compose exec db createdb -U app aleksandr_kim_work
     python scripts/seed.py work "$DATABASE_URL"
     uvicorn app.main:app --port $APP_PORT
+    python -m app.worker          # в отдельном окне: фоновый обработчик очереди (пересчёт сводки)
 
 Схема создаётся самим `scripts/seed.py` (файл `scripts/schema.sql`). Малое наполнение: 50 пользователей, 5 категорий, 300 заявок, 900 комментариев. Рабочее: 3000 пользователей, 10 категорий, 75 000 заявок, 225 000 комментариев. Генератор с фиксированным зерном, повторный запуск даёт те же данные. Для работы на малом объёме запустите сервис с `DATABASE_URL`, указывающим на `aleksandr_kim_small`.
 
@@ -34,6 +35,8 @@
 | APP_PORT     | порт сервиса                              | 8029                                                 |
 | SECRET_KEY   | ключ подписи токенов                      | changeme                                             |
 | DB_POOL_MAX  | размер пула соединений (необязательная)   | 10                                                   |
+| AMQP_URL     | брокер RabbitMQ (необязательная)          | amqp://app:changeme@localhost:5679/%2F?heartbeat=0   |
+| AMQP_PORT, AMQP_UI_PORT | порты брокера и его панели на хосте | 5679, 15679                                     |
 
 ## Проверка работоспособности
 
@@ -85,3 +88,17 @@
 | POST /api/tickets/{id}/comments   | body                                       | 201 и созданный комментарий                                              | 401, 404, 409, 422 |
 | POST /api/tickets/{id}/status     | status (in_progress, closed; только staff) | {id, status, closed_at}                                                  | 401, 403, 404, 409, 422 |
 | GET /api/summary                  | —                                          | {open_by_category, open_total, violated, total, violated_share}          | 401           |
+
+## Оптимизация (третье задание)
+
+1. **Сводка одним запросом** (коммит `8ea1c68`, `app/summary.py`). Раньше обработчик `GET /api/summary` делал запрос к базе в цикле по каждой заявке — 75 011 запросов на рабочем наполнении. Теперь первый ответ сотрудника, нарушение норматива и число открытых заявок считаются одним агрегирующим запросом; ответ совпадает с прежним (тест `test_summary_matches_per_ticket_rules`).
+2. **Пересчёт сводки через очередь** (вариант 2). Создание заявки, комментарий и смена статуса после фиксации транзакции кладут событие в очередь RabbitMQ `aleksandr_kim.summary` (`app/events.py`) и сразу отвечают пользователю; номер события — в заголовке `X-Event-Id`. Фоновый обработчик `python -m app.worker` (`app/worker.py`) читает события пачками, записывает каждое в журнал `summary_events` по `event_id` (повтор того же события не записывается и второй раз не учитывается), пересчитывает сводку одним запросом и сохраняет её в `summary_snapshot`, затем подтверждает сообщения брокеру. `GET /api/summary` читает сохранённую сводку; поля `computed_at` и `events_applied` показывают, когда она пересчитана и сколько событий учтено. Журнал событий заявки — `GET /api/summary/events?ticket_id=N` (сотрудник) и блок «Журнал сводки» в интерфейсе. Без событий обработчик пересчитывает сводку раз в 30 с: нарушение норматива зависит от текущего времени.
+
+Панель брокера: http://localhost:15679 (app / changeme).
+
+Все замеры третьего задания — одним запуском (базу, брокер, сервис и обработчик скрипт запускает сам; версии до и после разворачиваются через `git worktree` в `load/.versions/`):
+
+    . .venv/bin/activate
+    python load/run_dz3.py
+
+Результаты — в `load/results-dz3/` и архиве `dz3-results.zip`.

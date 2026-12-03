@@ -9,5 +9,23 @@ services:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - aleksandr_kim_pgdata:/var/lib/postgresql/data
+  # брокер сообщений для пересчёта сводки (третье задание); панель — http://localhost:15679
+  broker:
+    image: rabbitmq:3.13-management
+    hostname: aleksandr-kim-broker   # постоянное имя узла: очереди сохраняются при пересоздании контейнера
+    environment:
+      RABBITMQ_DEFAULT_USER: app
+      RABBITMQ_DEFAULT_PASS: changeme
+    ports:
+      - "${AMQP_PORT:-5679}:5672"
+      - "${AMQP_UI_PORT:-15679}:15672"
+    volumes:
+      - aleksandr_kim_rabbit:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 24
 volumes:
   aleksandr_kim_pgdata:
+  aleksandr_kim_rabbit:

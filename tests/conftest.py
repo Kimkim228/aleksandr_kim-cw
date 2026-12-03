@@ -13,6 +13,8 @@ ADMIN_URL = os.environ.get("ADMIN_URL", "postgresql://app:changeme@localhost:543
 TEST_DB = "aleksandr_kim_test"
 TEST_URL = ADMIN_URL.rsplit("/", 1)[0] + "/" + TEST_DB
 os.environ["DATABASE_URL"] = TEST_URL
+# тесты не трогают рабочую очередь: отдельное имя очереди; брокер может быть и не запущен
+os.environ["EVENTS_QUEUE"] = "aleksandr_kim.summary.test"
 
 
 @pytest.fixture(scope="session", autouse=True)

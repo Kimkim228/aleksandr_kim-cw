@@ -5,7 +5,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import rules
+from . import events, rules
 from . import summary as summary_mod
 from .auth import current_user, hash_password, make_token
 from .db import Db, get_db
@@ -14,9 +14,12 @@ app = FastAPI(title="Сервис учёта заявок")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
-def reply(db: Db, data, status=200):
-    """Ответ с заголовками для измерений: время в базе и число запросов."""
+def reply(db: Db, data, status=200, event=None):
+    """Ответ с заголовками для измерений: время в базе и число запросов; для операций,
+    передавших событие в очередь, — его номер (X-Event-Id)."""
     headers = {"X-DB-Time-Ms": f"{db.seconds * 1000:.3f}", "X-DB-Queries": str(db.queries)}
+    if event is not None:
+        headers["X-Event-Id"] = event["event_id"] if event["sent"] else "not-sent"
     return JSONResponse(content=data, status_code=status, headers=headers)
 
 
@@ -121,7 +124,8 @@ def create_ticket(data: TicketIn, user=Depends(current_user), db: Db = Depends(g
         "VALUES (%s, %s, %s, %s, 'new', now()) RETURNING id, title, status, category_id, author_id, created_at",
         (data.title, data.body, data.category_id, user["id"]))
     db.commit()
-    return reply(db, jsonable(t), 201)
+    ev = events.publish("ticket_created", t["id"])  # сводку пересчитает фоновый обработчик
+    return reply(db, jsonable(t), 201, ev)
 
 
 @app.post("/api/tickets/{ticket_id}/comments")
@@ -137,7 +141,8 @@ def add_comment(ticket_id: int, data: CommentIn, user=Depends(current_user), db:
         "INSERT INTO comments (ticket_id, author_id, body, created_at) VALUES (%s, %s, %s, now()) "
         "RETURNING id, ticket_id, author_id, body, created_at", (ticket_id, user["id"], data.body))
     db.commit()
-    return reply(db, jsonable(c), 201)
+    ev = events.publish("comment_added", ticket_id)  # первый ответ сотрудника меняет нарушение норматива
+    return reply(db, jsonable(c), 201, ev)
 
 
 @app.post("/api/tickets/{ticket_id}/status")
@@ -157,10 +162,26 @@ def change_status(ticket_id: int, data: StatusIn, user=Depends(current_user), db
     row = db.one(f"UPDATE tickets SET status = %s, closed_at = {closed} WHERE id = %s "
                  "RETURNING id, status, closed_at", (data.status, ticket_id))
     db.commit()
-    return reply(db, jsonable(row))
+    ev = events.publish("status_changed", ticket_id)
+    return reply(db, jsonable(row), 200, ev)
 
 
 @app.get("/api/summary")
 def summary(user=Depends(current_user), db: Db = Depends(get_db)):
-    # одним агрегирующим запросом вместо запроса в цикле по заявкам (app/summary.py)
-    return reply(db, summary_mod.compute(db))
+    """Сводка, сохранённая фоновым обработчиком очереди (app/worker.py). Поля computed_at и
+    events_applied показывают, когда она пересчитана и сколько событий в ней учтено."""
+    data = summary_mod.read(db)
+    if data is None:  # сохранённой сводки ещё нет (сразу после наполнения) — считаем здесь
+        data = summary_mod.refresh(db)
+        db.commit()
+    return reply(db, data)
+
+
+@app.get("/api/summary/events")
+def summary_events(ticket_id: int, user=Depends(current_user), db: Db = Depends(get_db)):
+    """Журнал событий заявки, учтённых в сводке: по одному на событие, повтор не записывается."""
+    if user["role"] != "staff":
+        raise HTTPException(status_code=403, detail="staff only")
+    rows = db.all("SELECT event_id::text AS event_id, kind, ticket_id, published_at, applied_at "
+                  "FROM summary_events WHERE ticket_id = %s ORDER BY published_at", (ticket_id,))
+    return reply(db, {"ticket_id": ticket_id, "events": [jsonable(r) for r in rows]})

@@ -6,7 +6,9 @@ a{cursor:pointer;color:#06c}section{margin-bottom:24px}</style></head>
 <h2>Сервис учёта заявок (aleksandr_kim)</h2>
 <section id="auth">Логин <input id="login" value="staff1"> Пароль <input id="pass" type="password" value="demo">
 <button onclick="doLogin()">Войти</button> <span id="who"></span></section>
-<section><h3>Сводка</h3><button onclick="loadSummary()">Показать</button><div id="summary"></div></section>
+<section><h3>Сводка</h3><button onclick="loadSummary()">Показать</button><div id="summary"></div>
+Журнал сводки по заявке № <input id="evTicket" size="7"> <button onclick="loadEvents()">Показать</button>
+<div id="events"></div></section>
 <section><h3>Список заявок</h3>
 Статус <select id="status"><option value="">все</option><option>new</option><option>in_progress</option><option>closed</option></select>
 <button onclick="page=1;loadList()">Фильтр</button>
@@ -42,6 +44,16 @@ async function loadSummary(){
   if(!r.ok){summary.textContent="нужна авторизация";return}
   const d=await r.json();
   summary.innerHTML="Открыто: "+d.open_total+", нарушено нормативов: "+d.violated+" из "+d.total+" ("+(d.violated_share*100).toFixed(1)+"%)<ul>"+
-   d.open_by_category.map(c=>`<li>${c.category}: ${c.open}</li>`).join("")+"</ul>";
+   d.open_by_category.map(c=>`<li>${c.category}: ${c.open}</li>`).join("")+"</ul>"+
+   (d.computed_at?`Пересчитана обработчиком очереди: ${new Date(d.computed_at).toLocaleString()}; учтено событий: ${d.events_applied}`:"");
+}
+async function loadEvents(){
+  const r=await fetch("/api/summary/events?ticket_id="+encodeURIComponent(evTicket.value),{headers:H()});
+  if(!r.ok){events.textContent="ошибка "+r.status;return}
+  const d=await r.json();
+  events.innerHTML=`Заявка №${d.ticket_id}: событий в журнале сводки — ${d.events.length}`+
+   (d.events.length?"<table><tr><th>Событие</th><th>Вид</th><th>Передано</th><th>Учтено в сводке</th></tr>"+
+   d.events.map(e=>`<tr><td>${e.event_id}</td><td>${e.kind}</td><td>${new Date(e.published_at).toLocaleTimeString()}</td>`+
+   `<td>${e.applied_at?new Date(e.applied_at).toLocaleTimeString():"ещё нет"}</td></tr>`).join("")+"</table>":"");
 }
 </script></body></html>
