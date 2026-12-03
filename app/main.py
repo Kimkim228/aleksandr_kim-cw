@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import rules
+from . import summary as summary_mod
 from .auth import current_user, hash_password, make_token
 from .db import Db, get_db
 
@@ -161,22 +162,5 @@ def change_status(ticket_id: int, data: StatusIn, user=Depends(current_user), db
 
 @app.get("/api/summary")
 def summary(user=Depends(current_user), db: Db = Depends(get_db)):
-    now = datetime.now(timezone.utc)
-    result, open_total, violated, total = [], 0, 0, 0
-    for cat in db.all("SELECT id, name, reaction_norm_minutes FROM categories ORDER BY id"):
-        tickets = db.all("SELECT id, status, created_at FROM tickets WHERE category_id = %s", (cat["id"],))
-        open_n = 0
-        for t in tickets:
-            first = db.one(
-                "SELECT min(c.created_at) AS at FROM comments c JOIN users u ON u.id = c.author_id "
-                "WHERE c.ticket_id = %s AND u.role = 'staff'", (t["id"],))
-            total += 1
-            if rules.norm_violated(t["created_at"], first["at"], cat["reaction_norm_minutes"], now):
-                violated += 1
-            if t["status"] != "closed":
-                open_n += 1
-        open_total += open_n
-        result.append({"category": cat["name"], "open": open_n})
-    share = round(violated / total, 4) if total else 0.0
-    return reply(db, {"open_by_category": result, "open_total": open_total,
-                      "violated": violated, "total": total, "violated_share": share})
+    # одним агрегирующим запросом вместо запроса в цикле по заявкам (app/summary.py)
+    return reply(db, summary_mod.compute(db))

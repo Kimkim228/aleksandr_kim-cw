@@ -55,3 +55,29 @@ def test_summary_counts_open_tickets(client, user_headers):
     assert body["total"] == 300
     assert sum(c["open"] for c in body["open_by_category"]) == body["open_total"]
     assert 0 <= body["violated_share"] <= 1
+
+
+def test_summary_matches_per_ticket_rules(client, user_headers, fresh_db):
+    """Сводка совпадает с построчным подсчётом по правилам варианта (как было до третьего задания)."""
+    from datetime import datetime, timezone
+
+    import psycopg
+
+    from app import rules
+    body = client.get("/api/summary", headers=user_headers).json()
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(fresh_db) as c:
+        c.execute("SET search_path = aleksandr_kim")
+        cats = c.execute("SELECT id, name, reaction_norm_minutes FROM categories ORDER BY id").fetchall()
+        tickets = c.execute("SELECT id, category_id, status, created_at FROM tickets").fetchall()
+        first = {}
+        for tid, at in c.execute("SELECT c.ticket_id, c.created_at FROM comments c "
+                                 "JOIN users u ON u.id = c.author_id WHERE u.role = 'staff'").fetchall():
+            first[tid] = min(at, first.get(tid, at))
+    norms = {cid: norm for cid, _, norm in cats}
+    expected_open = [{"category": name, "open": sum(1 for t in tickets if t[1] == cid and t[2] != "closed")}
+                     for cid, name, _ in cats]
+    violated = sum(1 for t in tickets if rules.norm_violated(t[3], first.get(t[0]), norms[t[1]], now))
+    assert body["open_by_category"] == expected_open
+    assert body["total"] == len(tickets)
+    assert body["violated"] == violated
