@@ -48,7 +48,8 @@ AMQP_UI = f"http://localhost:{ENV.get('AMQP_UI_PORT', '15679')}"
 MIXED_RATES = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]
 HEAVY_RATES = [0.1, 0.2, 0.4, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
 HEAVY_MIN_STAGES = 3          # ступени 0,1 / 0,2 / 0,4 з/с — общие со вторым заданием
-PAUSE_LIMIT = 20 * 60         # сколько ждать снимков экрана на паузе
+PAUSE_LIMIT = 20 * 60
+USER = "user200"              # обычный пользователь рабочего наполнения (первые 150 учётных записей — сотрудники)         # сколько ждать снимков экрана на паузе
 say = ra.say
 
 
@@ -426,7 +427,7 @@ def phase_demo(svc):
     status("раздел 3.2: проверка очереди")
     fresh_data(svc)
     svc.start("final", "demo", worker=False)
-    staff, user = login("staff1"), login("user10")
+    staff, user = login("staff1"), login(USER)
     s0 = call("GET", "/api/summary", token=staff)[0]
     log = {"summary_before": {k: s0[k] for k in ("open_total", "total", "computed_at", "events_applied")}}
     created, ms, hdr = call("POST", "/api/tickets", {"title": "Не печатает принтер на 3 этаже",
@@ -495,7 +496,7 @@ def phase_intervals(svc, n=20):
     for ver in ("sql", "final"):
         fresh_data(svc)
         svc.start(ver, "intervals")
-        staff, user = login("staff1"), login("user10")
+        staff, user = login("staff1"), login(USER)
         for _ in range(3):
             call("GET", "/api/summary", token=staff)
         o = call("GET", "/api/summary", token=staff)[0]["open_total"]
