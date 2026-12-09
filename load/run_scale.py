@@ -130,9 +130,9 @@ class Balancer:
         return t.replace("@SERVERS@", servers).replace("@HOST@", host).replace("@PORT@", str(LB_PORT))
 
     def _run(self, n, mode):
-        # в сети Docker экземпляры видны через шлюз хоста; своё имя в /etc/hosts контейнера даёт только IPv4
-        # (host.docker.internal в Docker Desktop разрешается ещё и в IPv6, недоступный из контейнера → 502)
-        host = "127.0.0.1" if mode == "host" else "app-host"
+        # в сети Docker экземпляры видны через шлюз хоста; в nginx пишем его IPv4-адрес числом:
+        # имя шлюза в Docker Desktop разрешается ещё и в IPv6, недоступный из контейнера (→ 502)
+        host = "127.0.0.1" if mode == "host" else self.gateway_v4()
         path = RES / f"nginx-{n}.conf"
         path.write_text(self.conf(n, host), encoding="utf-8")
         shutil.copy(path, RES / "nginx.conf")
@@ -175,6 +175,16 @@ class Balancer:
                 shutil.copy(RES / name, d / ("scale-" + name))
             except OSError:
                 pass
+
+    def gateway_v4(self):
+        r = subprocess.run(["docker", "run", "--rm", "--add-host", "app-host:host-gateway", NGINX_IMAGE, "sh", "-c",
+                            "grep -w app-host /etc/hosts; getent ahostsv4 host.docker.internal"],
+                           capture_output=True, text=True)
+        ips = re.findall(r"^(\d+\.\d+\.\d+\.\d+)\s", r.stdout, re.M)
+        if not ips:
+            sys.exit("не удалось узнать IPv4-адрес шлюза хоста из контейнера:\n" + r.stdout + r.stderr)
+        say(f"  адрес экземпляров для nginx: {ips[0]}")
+        return ips[0]
 
     def start(self, n):
         for mode in ([self.mode] if self.mode else ["host", "bridge"]):
