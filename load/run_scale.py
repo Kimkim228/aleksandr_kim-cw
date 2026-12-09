@@ -130,14 +130,16 @@ class Balancer:
         return t.replace("@SERVERS@", servers).replace("@HOST@", host).replace("@PORT@", str(LB_PORT))
 
     def _run(self, n, mode):
-        host = "127.0.0.1" if mode == "host" else "host.docker.internal"
+        # в сети Docker экземпляры видны через шлюз хоста; своё имя в /etc/hosts контейнера даёт только IPv4
+        # (host.docker.internal в Docker Desktop разрешается ещё и в IPv6, недоступный из контейнера → 502)
+        host = "127.0.0.1" if mode == "host" else "app-host"
         path = RES / f"nginx-{n}.conf"
         path.write_text(self.conf(n, host), encoding="utf-8")
         shutil.copy(path, RES / "nginx.conf")
         self.stop()
         cmd = ["docker", "run", "-d", "--name", LB_NAME, "-v", f"{path}:/etc/nginx/nginx.conf:ro"]
         cmd += ["--network", "host"] if mode == "host" else \
-            ["-p", f"{LB_PORT}:{LB_PORT}", "--add-host", "host.docker.internal:host-gateway"]
+            ["-p", f"{LB_PORT}:{LB_PORT}", "--add-host", "app-host:host-gateway"]
         r = subprocess.run(cmd + [NGINX_IMAGE], capture_output=True, text=True)
         if r.returncode != 0:
             say("  docker run: " + (r.stderr or r.stdout).strip()[-400:])
@@ -182,7 +184,7 @@ class Balancer:
                 self.mode = mode
                 return
         self.stop()
-        sys.exit("балансировщик nginx не ответил ни в сети хоста, ни через host.docker.internal")
+        sys.exit("балансировщик nginx не ответил ни в сети хоста, ни через шлюз хоста (app-host)")
 
     def stop(self):
         subprocess.run(["docker", "rm", "-f", LB_NAME], capture_output=True)
