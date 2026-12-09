@@ -355,10 +355,13 @@ def pack():
 
 def main():
     RES.mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(ROOT / "requirements.txt")], check=True)
+    # зависимости уже стоят после третьего задания; без сети установка просто пропускается
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(ROOT / "requirements.txt")],
+                   capture_output=True, timeout=120)
     status("начало прогона: масштабирование")
     say("образ балансировщика ...")
-    for _ in range(3):
+    have = subprocess.run(["docker", "image", "inspect", NGINX_IMAGE], capture_output=True).returncode == 0
+    for _ in range(0 if have else 3):
         if subprocess.run(["docker", "pull", "-q", NGINX_IMAGE]).returncode == 0:
             break
         time.sleep(5)
