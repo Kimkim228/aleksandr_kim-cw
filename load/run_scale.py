@@ -67,7 +67,10 @@ class Instance:
     def start(self, tag):
         self.stop()
         self.log = open(RES / f"app-{self.port}-{tag}.log", "w", encoding="utf-8")
-        cmd = [sys.executable, "-m", "uvicorn", ra.APP_MARK, "--host", "0.0.0.0", "--port", str(self.port)]
+        # keep-alive дольше, чем у nginx (60 с): балансировщик сам закрывает простаивающие соединения,
+        # и запрос не попадает в соединение, которое экземпляр уже закрыл (иначе — 502 Bad Gateway)
+        cmd = [sys.executable, "-m", "uvicorn", ra.APP_MARK, "--host", "0.0.0.0", "--port", str(self.port),
+               "--timeout-keep-alive", "75"]
         self.proc = subprocess.Popen(cmd, cwd=ROOT, env=ENV, stdout=self.log, stderr=subprocess.STDOUT,
                                      start_new_session=True)
         for _ in range(120):
@@ -139,13 +142,31 @@ class Balancer:
         if r.returncode != 0:
             say("  docker run: " + (r.stderr or r.stdout).strip()[-400:])
             return False
+        err = None
         for _ in range(40):
             try:
                 urllib.request.urlopen(LB_URL + "/", timeout=2).read()
+                req = urllib.request.Request(LB_URL + "/api/login", method="POST",
+                                             data=json.dumps({"login": "staff1", "password": "demo"}).encode(),
+                                             headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=10).read()
                 return True
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
+                err = e
                 time.sleep(0.5)
+        say(f"  балансировщик в сети {mode} не отвечает: {err}")
+        self.dump(f"nginx-fail-{mode}.log")
         return False
+
+    def dump(self, name):
+        r = subprocess.run(["docker", "logs", "--tail", "200", LB_NAME], capture_output=True, text=True)
+        (RES / name).write_text(r.stdout + r.stderr, encoding="utf-8")
+        d = d3.downloads()
+        if d:
+            try:
+                shutil.copy(RES / name, d / ("scale-" + name))
+            except OSError:
+                pass
 
     def start(self, n):
         for mode in ([self.mode] if self.mode else ["host", "bridge"]):
@@ -358,7 +379,10 @@ def main():
         status(f"ОСТАНОВКА: {e}")
         raise
     except Exception as e:  # noqa: BLE001
+        import traceback
         status(f"ОШИБКА: {type(e).__name__}: {e}")
+        status(traceback.format_exc().replace("\n", " | ")[-1500:])
+        lb.dump("nginx-error.log")
         raise
     finally:
         for i in inst:
