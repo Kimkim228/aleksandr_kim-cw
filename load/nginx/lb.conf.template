@@ -1,0 +1,32 @@
+# Балансировщик для опыта масштабирования (load/run_scale.py).
+# Скрипт подставляет адрес экземпляров (@HOST@), их список (@SERVERS@) и порт (@PORT@)
+# и запускает nginx в контейнере; итоговый файл кладётся в load/results-scale/nginx.conf.
+worker_processes auto;
+events { worker_connections 8192; }
+
+http {
+    # одна строка на запрос: адрес экземпляра, код ответа, время — по ним видно, как поделился поток
+    log_format lb '$msec $upstream_addr $status $request_time';
+    access_log /dev/stdout lb;
+    error_log /dev/stderr warn;
+
+    upstream api {
+        # по умолчанию — по кругу (round robin): запросы по очереди на каждый экземпляр
+@SERVERS@
+        keepalive 128;                       # держим соединения с экземплярами открытыми
+    }
+
+    server {
+        listen @PORT@;
+        location / {
+            proxy_pass http://api;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_connect_timeout 5s;
+            proxy_read_timeout 300s;         # дольше предела ожидания k6 (120 с): ответ решает сервис
+            proxy_next_upstream off;         # без повторов на другом экземпляре: ошибки не прячутся,
+                                             # запись (POST) не выполняется дважды
+        }
+    }
+}
