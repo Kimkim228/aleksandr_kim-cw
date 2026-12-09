@@ -160,7 +160,13 @@ class Balancer:
 
     def dump(self, name):
         r = subprocess.run(["docker", "logs", "--tail", "200", LB_NAME], capture_output=True, text=True)
-        (RES / name).write_text(r.stdout + r.stderr, encoding="utf-8")
+        txt = f"режим сети: {self.mode}\n--- nginx ---\n" + r.stdout + r.stderr
+        conf = RES / "nginx.conf"
+        if conf.exists():
+            txt += "\n--- nginx.conf ---\n" + conf.read_text(encoding="utf-8")
+        for log in sorted(RES.glob("app-*.log"))[-2:]:
+            txt += f"\n--- {log.name} (хвост) ---\n" + "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:])
+        (RES / name).write_text(txt, encoding="utf-8")
         d = d3.downloads()
         if d:
             try:
